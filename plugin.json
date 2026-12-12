@@ -1,0 +1,6 @@
+{
+  "name": "agy-sync",
+  "displayName": "会话同步",
+  "version": "0.4.0",
+  "description": "按天数筛选近期 CLI 会话，按需将指定会话同步到 App 中对应的项目。"
+}

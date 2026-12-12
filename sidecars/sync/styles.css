@@ -1,0 +1,76 @@
+:root { color-scheme: light dark; --background: light-dark(#fff,#111); --foreground: light-dark(#252525,#eee); }
+* { box-sizing: border-box; }
+body {
+  margin: 0; color: var(--foreground); background: var(--background);
+  font: 14px/1.5 "Maple Mono NF CN", "Microsoft YaHei UI", system-ui, sans-serif !important;
+}
+main {
+  max-width: var(--half-screen, 50vw); margin-inline: auto;
+  padding: 18px clamp(14px, 2vw, 24px); container-type: inline-size;
+}
+header, li, .directory, .title, button { display: flex; align-items: center; }
+header { gap: 12px; padding-bottom: 18px; flex-wrap: wrap; }
+h1 { font-size: 18px; font-weight: 550; margin: 0; }
+.range { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+#days {
+  width: 66px; height: 30px; padding: 0 4px; text-align: center;
+  font: inherit; font-variant-numeric: tabular-nums; color: inherit;
+  border-radius: 7px; border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+#days:hover { border-color: color-mix(in srgb, currentColor 50%, transparent); }
+.prompt, .path, time, #notice { font-size: 13px; opacity: .72; }
+button {
+  justify-content: center; color: inherit; background: transparent; border: none;
+  font: inherit; cursor: pointer; border-radius: 7px;
+}
+button:focus-visible, #days:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+button:disabled { opacity: .62; cursor: wait; }
+#refresh { margin-left: auto; width: 30px; height: 30px; }
+svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#notice:not(:empty) { padding: 18px 0; overflow-wrap: anywhere; }
+section + section { margin-top: 16px; }
+.directory {
+  gap: 9px; padding: 7px 12px; min-height: 44px; border-radius: 8px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.folder { display: flex; color: light-dark(#3864ab, #96bcff); }
+.folder svg { width: 18px; height: 18px; fill: color-mix(in srgb, currentColor 12%, transparent); }
+h2, .path, .name, .prompt { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+h2 { min-width: 0; margin: 0; font-size: 15px; font-weight: 600; }
+.path { flex: 1 1 80px; min-width: 0; margin-left: 4px; font-size: 12px; }
+ul { list-style: none; margin: 0; padding: 0 12px 0 39px; }
+li { gap: clamp(14px, 3cqi, 32px); padding: 12px 0; }
+li + li { border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
+.info { flex: 1; min-width: 0; }
+.title { gap: 6px; align-items: baseline; }
+.separator { flex: none; opacity: .55; }
+.active { flex: none; font-size: 12px; color: light-dark(#206446, #8edcb8); }
+time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.action {
+  min-width: 72px; height: 30px; padding: 0 9px; font-size: 13px; flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.action:hover { background: color-mix(in srgb, currentColor 13%, transparent); }
+.create { margin-left: auto; background: var(--background); }
+.action.done { border-color: transparent; background: none; opacity: .8; }
+.action.done:hover { opacity: 1; text-decoration: underline; }
+.message:not(:empty) { font-size: 13px; margin-top: 6px; overflow-wrap: anywhere; }
+section > .message { padding-inline: 12px; }
+@container (max-width: 530px) {
+  ul { padding-left: 12px; }
+  li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 10px; }
+  time { grid-area: 2 / 1; font-size: 12px; }
+  li .action { grid-area: 1 / 2 / 3 / 3; }
+  .directory { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 7px; }
+  .path { grid-area: 2 / 2; margin: 0; }
+  .create { grid-area: 1 / 3 / 3 / 4; }
+}
+@container (max-width: 410px) {
+  header { gap: 6px; }
+  h1 { font-size: 16px; }
+  .range { gap: 4px; }
+  #days { width: 60px; }
+}

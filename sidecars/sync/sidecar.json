@@ -1,0 +1,18 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "env": { "AGY_SYNC_PYTHON": "python", "AGY_SYNC_VERSION": "0.4.0", "NODE_USE_ENV_PROXY": "0" },
+  "restart_policy": "on-failure",
+  "display_name": "会话同步",
+  "description": "按天数筛选 CLI 会话，逐条同步到 App",
+  "has_web_ui": true,
+  "agent_permissions": { "allows_user_interactions": false },
+  "ui_config": {
+    "display_name": "会话同步",
+    "views": [
+      { "path": "/", "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR", "title": "会话同步" },
+      { "path": "/", "entrypoint": "SIDECAR_UI_ENTRYPOINT_FULL_PANE", "title": "会话同步" }
+    ]
+  }
+}
+

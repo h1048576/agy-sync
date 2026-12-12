@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>会话同步</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>CLI 会话</h1>
+      <label class="range">最近
+        <input id="days" type="number" min="1" max="9999" step="1" required value="3"
+               aria-label="最近天数" title="输入天数，按回车或移开焦点后刷新">
+        天
+      </label>
+      <button id="refresh" aria-label="刷新会话列表" title="刷新会话列表">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6m-5 4a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>
+      </button>
+    </header>
+    <div id="notice" role="status">正在读取 CLI 会话…</div>
+    <div id="sessions" role="region" aria-label="CLI 会话"></div>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
