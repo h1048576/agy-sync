@@ -41,7 +41,7 @@ h2, .path, .name, .prompt { white-space: nowrap; text-overflow: ellipsis; overfl
 h2 { min-width: 0; margin: 0; font-size: 15px; font-weight: 600; }
 .path { flex: 1 1 80px; min-width: 0; margin-left: 4px; font-size: 12px; }
 ul { list-style: none; margin: 0; padding: 0 12px 0 39px; }
-li { gap: clamp(14px, 3cqi, 32px); padding: 12px 0; }
+li { gap: clamp(14px, 3cqi, 32px); padding: 5px 0; }
 li + li { border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
 .info { flex: 1; min-width: 0; }
 .title { gap: 6px; align-items: baseline; }

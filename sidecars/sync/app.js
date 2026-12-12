@@ -124,9 +124,8 @@ function row(item) {
     btn.title = item.visible ? '打开 App 中的会话' : item.copied ? '重新核对 App 列表，不重复写入' :
       '同步到「' + item.project + '」，保留 CLI 原会话';
     btn.setAttribute('aria-label', btn.textContent + ' ' + title);
-    if (item.copied && !item.visible) message.textContent = '副本已写入，尚未在 App 列表中确认。';
-    else if (item.visible && !item.indexed) message.textContent = '已同步，左侧项目暂未收录；点击「已同步 ↗」打开会话即可显示。';
-    else if (message.textContent.startsWith('副本') || message.textContent.startsWith('已同步，')) message.textContent = '';
+    if (item.visible && !item.indexed) message.textContent = '已同步，左侧项目暂未收录；点击「已同步 ↗」打开会话即可显示。';
+    else if (message.textContent.startsWith('已同步，')) message.textContent = '';
     message.className = message.textContent ? 'message' : '';
   }
   update();
