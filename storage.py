@@ -20,9 +20,9 @@ class Busy(Exception):
     """本轮不具备安全写入条件。"""
 
 
-def check_path(path):
+def check_path(path, *, entry=None):
     try:
-        info = path.lstat()
+        info = entry.stat(follow_symlinks=False) if entry is not None else path.lstat()
     except FileNotFoundError:
         return
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
@@ -62,9 +62,13 @@ def index_mode(base):
     if check_path(path) is None:
         return "pending"
     with closing(readonly(path)) as db:
-        columns = {row[1]: row[5] for row in db.execute(
-            "PRAGMA table_info(conversation_summaries)")}
-    if not columns.get("conversation_id"):
+        return schema_mode(db)
+
+
+def schema_mode(db, *, require_parent=False):
+    columns = {row[1]: row[5] for row in db.execute(
+        "PRAGMA table_info(conversation_summaries)")}
+    if not columns.get("conversation_id") or (require_parent and "parent_conversation_id" not in columns):
         return "pending"
     if "app_data_dir" not in columns:
         return "legacy"
@@ -85,9 +89,8 @@ def active_ids(base):
 def quick_index(base):
     """手动扫描每个有正文的会话，附属文件由 inventory 枚举。"""
     folder = base / BODY
-    check_path(folder)
     result = set()
-    if folder.exists():
+    if check_path(folder) is not None:
         with os.scandir(folder) as entries:
             for entry in entries:
                 cid, ext = os.path.splitext(entry.name)
@@ -98,11 +101,11 @@ def quick_index(base):
 
 def native_index(base):
     """仅查询来源和父子关系，不读取或写回会话内容。"""
-    if index_mode(base) != "shared":
+    path = base / "conversation_summaries.db"
+    if check_path(path) is None:
         return None
-    with closing(readonly(base / "conversation_summaries.db")) as db:
-        columns = {row[1] for row in db.execute("PRAGMA table_info(conversation_summaries)")}
-        if "parent_conversation_id" not in columns:
+    with closing(readonly(path)) as db:
+        if schema_mode(db, require_parent=True) != "shared":
             return None
         return {cid: (owner, parent) for cid, owner, parent in db.execute(
             "SELECT conversation_id, app_data_dir, parent_conversation_id "

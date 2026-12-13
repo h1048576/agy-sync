@@ -10,11 +10,12 @@ import stat
 import sys
 import tempfile
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-from storage import APP, BODY, CLI, ID, Busy, active_ids, check_path, index_mode, inventory, lock, readonly, stamp
+from storage import APP, BODY, CLI, ID, Busy, active_ids, check_path, inventory, lock, readonly, schema_mode, stamp
 
 
 def folder(uri):
@@ -47,14 +48,22 @@ def project_uri(uri):
     return "file://" + quote(path, safe="/")
 
 
-def projects(root):
+@lru_cache(maxsize=256)
+def project_data(path, version):
+    return json.loads(path.read_text("utf-8-sig"))
+
+
+def projects(root, *, reuse=False):
     result = {}
     directory = root / "config" / "projects"
     check_path(directory)
     for path in directory.glob("*.json"):
         try:
-            check_path(path)
-            data = json.loads(path.read_text("utf-8-sig"))
+            info = check_path(path)
+            if info is None:
+                continue
+            version = (info.st_ino, info.st_mtime_ns, info.st_size)
+            data = project_data(path, version) if reuse else json.loads(path.read_text("utf-8-sig"))
             pid = data["id"]
             if not ID.fullmatch(pid) or pid != path.stem:
                 continue
@@ -113,15 +122,34 @@ def last_prompt(path, limit=20):
     return ""
 
 
-def prompt_info(path, active, steps, updated, cache):
-    info = check_path(path)
+def body_entries(base):
+    try:
+        with os.scandir(base / BODY) as entries:
+            return {entry.name.casefold(): entry for entry in entries}
+    except FileNotFoundError:
+        return {}
+
+
+def body_info(path, entries):
+    if entries is None:
+        return check_path(path)
+    entry = entries.get(path.name)
+    return check_path(path, entry=entry) if entry else None
+
+
+def prompt_info(path, active, steps, updated, cache, entries):
+    info = body_info(path, entries)
     if info is None or not stat.S_ISREG(info.st_mode):
         return False, ""
-    if cache is None or active or path.with_suffix(".db-wal").exists() or path.with_suffix(".db-journal").exists():
+
+    def companion(ext):
+        return path.name + ext in entries if entries is not None else Path(str(path) + ext).exists()
+
+    if cache is None or active or companion("-wal") or companion("-journal"):
         if cache is not None:
             cache.pop(path, None)
         return True, last_prompt(path)
-    key = (info.st_ino, info.st_size, info.st_mtime_ns, steps, updated)
+    key = (info.st_ino, info.st_ctime_ns, info.st_size, info.st_mtime_ns, steps, updated)
     previous = cache.get(path)
     if previous and previous[0] == key:
         return True, previous[1]
@@ -133,9 +161,21 @@ def prompt_info(path, active, steps, updated, cache):
     return True, prompt
 
 
+@contextmanager
+def shared_index(base):
+    path = base / "conversation_summaries.db"
+    message = "当前版本需要 App 和 CLI 的跨端会话索引，请先启动两端。"
+    if check_path(path) is None:
+        raise Busy(message)
+    with closing(readonly(path)) as db:
+        if schema_mode(db) != "shared":
+            raise Busy(message)
+        yield db
+
+
 def indexed_ids(app, targets):
     found = set()
-    with closing(readonly(app / "conversation_summaries.db")) as db:
+    with shared_index(app) as db:
         for start in range(0, len(targets), 500):
             batch = targets[start:start + 500]
             params = ",".join("?" for _ in batch)
@@ -151,15 +191,8 @@ def sessions(root, selected=None, days=3, cache=None):
     for base in (cli, app):
         check_path(base)
         check_path(base / BODY)
-    if index_mode(cli) != "shared" or index_mode(app) != "shared":
-        raise Busy("当前版本需要 App 和 CLI 的跨端会话索引，请先启动两端。")
-    known = projects(root)
-    by_folder = {}
-    for project, (_, paths) in known.items():
-        for path in paths:
-            by_folder.setdefault(path, set()).add(project)
     items = []
-    with closing(readonly(cli / "conversation_summaries.db")) as db:
+    with shared_index(cli) as db:
         # 天数只用于筛选列表。同步、创建项目和复查索引时按 ID 读取同一条会话。
         if selected is None:
             condition, value = "julianday(last_modified_time) >= julianday('now') - ?", days
@@ -176,6 +209,16 @@ def sessions(root, selected=None, days=3, cache=None):
         """, (CLI, value)).fetchall()
     # 关闭索引的读事务后再逐个打开正文，避免拖长索引写入的等待时间。
     if rows:
+        known = projects(root, reuse=cache is not None and selected is None)
+        by_folder = {}
+        for project, (_, paths) in known.items():
+            for path in paths:
+                by_folder.setdefault(path, set()).add(project)
+        # 只读列表批量排除不存在的文件，避免每条会话探测多个伴随文件。
+        # 发布和创建项目始终直接检查路径。
+        listing = os.name == "nt" and cache is not None and selected is None and len(rows) >= 32
+        sources = body_entries(cli) if listing else None
+        copies = body_entries(app) if listing else None
         for cid, title, preview, raw, pid, steps, updated, active in rows:
             if not ID.fullmatch(cid):
                 continue
@@ -190,17 +233,17 @@ def sessions(root, selected=None, days=3, cache=None):
             # 相同会话、相同步数只发布一次。CLI 继续交谈后保留先前的 App 分支。
             target = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy-sync/{cid}/{steps}"))
             dest = app / BODY / (target + ".db")
-            dest_info = check_path(dest)
-            available, prompt = prompt_info(cli / BODY / (cid + ".db"), active, steps, updated, cache)
+            dest_info = body_info(dest, copies)
+            available, prompt = prompt_info(cli / BODY / (cid + ".db"), active, steps, updated, cache, sources)
             items.append(dict(id=cid, target=target, title=(title or preview or "").strip()[:180],
                               prompt=prompt,
                               project=name, projectId=project_id, time=updated, steps=steps,
                               workspace=folder(uri or (uris[0] if uris else "")), active=bool(active),
                               canCreate=project_id == "outside-of-project" and bool(uri), workspaceUri=uri,
                               copied=bool(dest_info and stat.S_ISREG(dest_info.st_mode)), available=available))
-        indexed = indexed_ids(app, [item["target"] for item in items])
-        for item in items:
-            item["indexed"] = item["target"] in indexed
+    indexed = indexed_ids(app, [item["target"] for item in items])
+    for item in items:
+        item["indexed"] = item["target"] in indexed
     return items
 
 
@@ -393,8 +436,6 @@ def read_requests(root):
             if ID.fullmatch(query):
                 app = root / APP
                 check_path(app)
-                if index_mode(app) != "shared":
-                    raise Busy("App 索引尚未就绪")
                 result = query in indexed_ids(app, [query])
             else:
                 result = sessions(root, days=int(query), cache=cache)

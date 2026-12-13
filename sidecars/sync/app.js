@@ -133,6 +133,7 @@ function directory({ path, name, items }) {
 }
 
 function row(item) {
+  const path = item.workspace;
   const li = document.createElement('li');
   const info = add(li, 'div', '', 'info');
   const title = item.title || '未命名会话 · ' + item.id.slice(0, 8);
@@ -176,7 +177,7 @@ function row(item) {
     } catch (err) {
       message.textContent = err.message;
     } finally {
-      sections.get(item.workspace).signature = null;
+      sections.get(path).signature = null;
       setBusy(false);
       update();
     }
