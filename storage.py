@@ -27,6 +27,7 @@ def check_path(path):
         return
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
         raise Busy(f"跳过链接或重解析点 {path.name}")
+    return info
 
 
 @contextmanager
@@ -58,8 +59,7 @@ def readonly(path):
 def index_mode(base):
     """以索引结构判断，空表和首次启动时也不能依赖已有的跨端记录。"""
     path = base / "conversation_summaries.db"
-    check_path(path)
-    if not path.exists():
+    if check_path(path) is None:
         return "pending"
     with closing(readonly(path)) as db:
         columns = {row[1]: row[5] for row in db.execute(
@@ -74,8 +74,7 @@ def index_mode(base):
 
 def active_ids(base):
     path = base / "conversation_summaries.db"
-    check_path(path)
-    if not path.exists():
+    if check_path(path) is None:
         return set()
     with closing(readonly(path)) as db:
         return {row[0] for row in db.execute(
@@ -116,18 +115,15 @@ def inventory(base, cid):
         check_path(base / folder)
     for ext in (".db", ".pb"):
         path = base / BODY / (cid + ext)
-        check_path(path)
-        if path.exists():
+        if check_path(path) is not None:
             if BODY in files:
                 raise Busy("同一端有两种正文格式")
             files[BODY] = path
     ann = base / "annotations" / (cid + ".pbtxt")
-    check_path(ann)
-    if ann.exists():
+    if check_path(ann) is not None:
         files["annotations"] = ann
     brain = base / "brain" / cid
-    check_path(brain)
-    if brain.exists():
+    if check_path(brain) is not None:
         def fail(error):
             raise error
         for folder, dirs, names in os.walk(brain, onerror=fail):
@@ -142,8 +138,9 @@ def inventory(base, cid):
 
 def stamp(path):
     def info(file):
-        check_path(file)
-        st = file.stat()
+        st = check_path(file)
+        if st is None:
+            raise Busy("文件已移动")
         return st.st_mtime_ns, st.st_size, st.st_ino
 
     result = [info(path)]
@@ -230,4 +227,5 @@ def snapshot(src, dst, expected, key, target=None):
         actual = fingerprint(dst, key)
     if actual != expected:
         raise Busy("制作快照期间源文件变化")
-    os.utime(dst, ns=(src.stat().st_atime_ns, src.stat().st_mtime_ns))
+    times = src.stat()
+    os.utime(dst, ns=(times.st_atime_ns, times.st_mtime_ns))

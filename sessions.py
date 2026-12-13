@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 import uuid
@@ -67,11 +68,12 @@ def projects(root):
     return result
 
 
-def match_project(known, pid, uris):
-    paths = {folder(uri) for uri in uris} - {""}
-    matches = [key for key, (_, folders) in known.items() if paths & folders]
+def match_project(known, by_folder, pid, uris):
+    matches = set()
+    for uri in uris:
+        matches.update(by_folder.get(folder(uri), ()))
     if pid not in matches:
-        pid = matches[0] if len(matches) == 1 else "outside-of-project"
+        pid = next(iter(matches)) if len(matches) == 1 else "outside-of-project"
     return pid, known[pid][0] if pid in known else "项目外"
 
 
@@ -100,18 +102,49 @@ def last_prompt(path, limit=20):
     try:
         with closing(readonly(path)) as db:
             rows = db.execute("SELECT step_payload FROM steps WHERE step_type = 14 AND step_format = 0 "
-                              "ORDER BY idx DESC LIMIT 5").fetchall()
-        for (payload,) in rows:
-            text = field(field(bytes(payload or b""), 19) or b"", 2)
-            text = " ".join(text.decode("utf-8", "replace").split()) if text else ""
-            if text:
-                return text[:limit] + ("…" if len(text) > limit else "")
+                              "ORDER BY idx DESC LIMIT 5")
+            for (payload,) in rows:
+                text = field(field(bytes(payload or b""), 19) or b"", 2)
+                text = " ".join(text.decode("utf-8", "replace").split()) if text else ""
+                if text:
+                    return text[:limit] + ("…" if len(text) > limit else "")
     except (sqlite3.Error, ValueError, OSError, TypeError):
         pass
     return ""
 
 
-def sessions(root, selected=None, days=3):
+def prompt_info(path, active, steps, updated, cache):
+    info = check_path(path)
+    if info is None or not stat.S_ISREG(info.st_mode):
+        return False, ""
+    if cache is None or active or path.with_suffix(".db-wal").exists() or path.with_suffix(".db-journal").exists():
+        if cache is not None:
+            cache.pop(path, None)
+        return True, last_prompt(path)
+    key = (info.st_ino, info.st_size, info.st_mtime_ns, steps, updated)
+    previous = cache.get(path)
+    if previous and previous[0] == key:
+        return True, previous[1]
+    prompt = last_prompt(path)
+    if prompt:
+        cache[path] = key, prompt
+        if len(cache) > 2048:
+            cache.pop(next(iter(cache)))
+    return True, prompt
+
+
+def indexed_ids(app, targets):
+    found = set()
+    with closing(readonly(app / "conversation_summaries.db")) as db:
+        for start in range(0, len(targets), 500):
+            batch = targets[start:start + 500]
+            params = ",".join("?" for _ in batch)
+            found.update(row[0] for row in db.execute(
+                f"SELECT conversation_id FROM conversation_summaries WHERE conversation_id IN ({params})", batch))
+    return found
+
+
+def sessions(root, selected=None, days=3, cache=None):
     if not 1 <= days <= 9999:
         raise ValueError("请输入 1 到 9999 之间的整数天数。")
     cli, app = root / CLI, root / APP
@@ -121,8 +154,10 @@ def sessions(root, selected=None, days=3):
     if index_mode(cli) != "shared" or index_mode(app) != "shared":
         raise Busy("当前版本需要 App 和 CLI 的跨端会话索引，请先启动两端。")
     known = projects(root)
-    with closing(readonly(app / "conversation_summaries.db")) as db:
-        indexed = {row[0] for row in db.execute("SELECT conversation_id FROM conversation_summaries")}
+    by_folder = {}
+    for project, (_, paths) in known.items():
+        for path in paths:
+            by_folder.setdefault(path, set()).add(project)
     items = []
     with closing(readonly(cli / "conversation_summaries.db")) as db:
         # 天数只用于筛选列表。同步、创建项目和复查索引时按 ID 读取同一条会话。
@@ -138,7 +173,9 @@ def sessions(root, selected=None, days=3):
             WHERE app_data_dir = ? AND coalesce(parent_conversation_id, '') = ''
               AND {condition}
             ORDER BY julianday(last_modified_time) DESC, conversation_id
-        """, (CLI, value))
+        """, (CLI, value)).fetchall()
+    # 关闭索引的读事务后再逐个打开正文，避免拖长索引写入的等待时间。
+    if rows:
         for cid, title, preview, raw, pid, steps, updated, active in rows:
             if not ID.fullmatch(cid):
                 continue
@@ -148,18 +185,22 @@ def sessions(root, selected=None, days=3):
                 uris = []
             if not isinstance(uris, list):
                 uris = []
-            project_id, name = match_project(known, pid, uris)
+            project_id, name = match_project(known, by_folder, pid, uris)
             uri = workspace_uri(uris)
             # 相同会话、相同步数只发布一次。CLI 继续交谈后保留先前的 App 分支。
             target = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy-sync/{cid}/{steps}"))
             dest = app / BODY / (target + ".db")
-            check_path(dest)
+            dest_info = check_path(dest)
+            available, prompt = prompt_info(cli / BODY / (cid + ".db"), active, steps, updated, cache)
             items.append(dict(id=cid, target=target, title=(title or preview or "").strip()[:180],
-                              prompt=last_prompt(cli / BODY / (cid + ".db")),
+                              prompt=prompt,
                               project=name, projectId=project_id, time=updated, steps=steps,
                               workspace=folder(uri or (uris[0] if uris else "")), active=bool(active),
                               canCreate=project_id == "outside-of-project" and bool(uri), workspaceUri=uri,
-                              copied=dest.is_file(), indexed=target in indexed, available=(cli / BODY / (cid + ".db")).is_file()))
+                              copied=bool(dest_info and stat.S_ISREG(dest_info.st_mode)), available=available))
+        indexed = indexed_ids(app, [item["target"] for item in items])
+        for item in items:
+            item["indexed"] = item["target"] in indexed
     return items
 
 
@@ -222,6 +263,8 @@ def prepare_database(source, dest, item):
             raise Busy("不支持此会话类型")
         old = meta[0][0]
         trajectory = str(uuid.uuid5(uuid.UUID(target), "trajectory"))
+        old_id, new_id = cid.encode(), target.encode()
+        old_trajectory, new_trajectory = old.encode(), trajectory.encode()
         count, nested, fmt = db.execute(
             "SELECT count(*),max(has_subtrajectory),max(step_format) FROM steps").fetchone()
         if not count or count != item["steps"]:
@@ -237,7 +280,7 @@ def prepare_database(source, dest, item):
                     if not column.isidentifier():
                         raise Busy("无法识别的数据库字段")
                     for rowid, blob in db.execute(f'SELECT rowid,"{column}" FROM "{table}" WHERE "{column}" IS NOT NULL'):
-                        value = blob.replace(cid.encode(), target.encode()).replace(old.encode(), trajectory.encode())
+                        value = blob.replace(old_id, new_id).replace(old_trajectory, new_trajectory)
                         if table == "trajectory_metadata_blob" and column == "data":
                             value = app_metadata(value, item["projectId"])
                         if value != blob:
@@ -341,15 +384,39 @@ def create_project(root, cid, expected):
         return sessions(root, cid)[0]
 
 
+def read_requests(root):
+    """侧栏短时间内复用解释器。只接受查询，写操作仍由独立进程加锁执行。"""
+    cache = {}
+    for line in sys.stdin:
+        try:
+            query = line.strip()
+            if ID.fullmatch(query):
+                app = root / APP
+                check_path(app)
+                if index_mode(app) != "shared":
+                    raise Busy("App 索引尚未就绪")
+                result = query in indexed_ids(app, [query])
+            else:
+                result = sessions(root, days=int(query), cache=cache)
+            reply = {"result": result}
+        except (Busy, OSError, sqlite3.Error, ValueError) as exc:
+            reply = {"error": str(exc)}
+        print(json.dumps(reply, ensure_ascii=False), flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.home() / ".gemini")
     parser.add_argument("--sync", nargs=2, metavar=("ID", "TARGET"))
     parser.add_argument("--create-project", nargs=2, metavar=("ID", "TARGET"))
     parser.add_argument("--one", metavar="ID")
+    parser.add_argument("--reader", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--days", type=int, default=3, help="列出最近多少天的会话，默认 3 天")
     args = parser.parse_args()
     try:
+        if args.reader:
+            read_requests(args.root)
+            sys.exit(0)
         if args.sync:
             result = publish(args.root, *args.sync)
         elif args.create_project:

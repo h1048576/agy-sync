@@ -20,7 +20,7 @@ window.addEventListener('resize', fitScreen);
 function setBusy(on) {
   busy = on;
   refresh.disabled = days.disabled = on;
-  for (const button of list.querySelectorAll('button')) button.disabled = on;
+  list.disabled = on;
 }
 
 async function request(action, data = {}) {
@@ -40,6 +40,13 @@ function add(parent, tag, text, className) {
 }
 
 const order = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+const shortDate = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+});
+const fullDate = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric'
+});
+const sections = new Map();
 
 function groupByDirectory(items) {
   const directories = new Map();
@@ -54,6 +61,33 @@ function groupByDirectory(items) {
   // 后端已按更新时间倒序返回，分组时保留组内顺序。
   return [...directories.values()].sort((a, b) =>
     Number(!a.path) - Number(!b.path) || order.compare(a.name, b.name) || order.compare(a.path, b.path));
+}
+
+function renderDirectories(items) {
+  const groups = groupByDirectory(items);
+  const paths = new Set(groups.map(group => group.path));
+  for (const [path, view] of sections) {
+    if (!paths.has(path)) {
+      view.node.remove();
+      sections.delete(path);
+    }
+  }
+  let cursor = list.firstChild;
+  for (const group of groups) {
+    const signature = JSON.stringify(group.items);
+    let view = sections.get(group.path);
+    if (view?.signature !== signature) {
+      const node = directory(group);
+      if (view) {
+        if (cursor === view.node) cursor = node;
+        view.node.replaceWith(node);
+      }
+      view = { node, signature };
+      sections.set(group.path, view);
+    }
+    if (cursor !== view.node) list.insertBefore(view.node, cursor);
+    cursor = view.node.nextSibling;
+  }
 }
 
 function directory({ path, name, items }) {
@@ -86,6 +120,7 @@ function directory({ path, name, items }) {
       } catch (err) {
         message.textContent = err.message;
       } finally {
+        sections.get(path).signature = null;
         create.textContent = '创建';
         setBusy(false);
       }
@@ -112,10 +147,8 @@ function row(item) {
   const message = add(info, 'div', '');
   message.setAttribute('role', 'status');
   const date = new Date(item.time);
-  const time = add(li, 'time', date.toLocaleString('zh-CN', {
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
-  }));
-  time.title = date.toLocaleString('zh-CN');
+  const time = add(li, 'time', shortDate.format(date));
+  time.title = fullDate.format(date);
   time.dateTime = date.toISOString();
   const btn = add(li, 'button', '', 'action');
   function update() {
@@ -143,6 +176,7 @@ function row(item) {
     } catch (err) {
       message.textContent = err.message;
     } finally {
+      sections.get(item.workspace).signature = null;
       setBusy(false);
       update();
     }
@@ -158,10 +192,11 @@ async function load() {
     if ((appliedDays ?? 3) !== currentDays) {
       throw new Error('请重启 Antigravity 以启用自定义天数。');
     }
-    list.replaceChildren(...groupByDirectory(items).map(directory));
+    renderDirectories(items);
     list.setAttribute('aria-label', `最近 ${currentDays} 天的 CLI 会话`);
     notice.textContent = items.length ? '' : `最近 ${currentDays} 天没有 CLI 会话。`;
   } catch (err) {
+    sections.clear();
     list.replaceChildren();
     notice.textContent = err.message;
   } finally {
